@@ -10,6 +10,7 @@ readme = "跨family潜层通信验证方案.md"
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "accelerate>=0.33.0",
+    "datasets>=2.20.0",
     "torch>=2.2.0",
     "transformers>=4.46.0",
 ]

@@ -10,8 +10,10 @@ from src.basis.anchor_encoder import load_or_build_anchor_basis, sanity_check_an
 from src.methods.latent_anchor_comm import run_latent_anchor_comm
 from src.methods.no_comm import run_no_comm
 from src.methods.text_comm import run_text_comm
+from src.tasks.hf_download import download_dataset_to_jsonl, list_downloadable_datasets
 from src.tasks.gsm8k_small import load_gsm8k_small
 from src.tasks.privileged_qa import load_privileged_qa
+from src.tasks.registry import list_builtin_datasets, resolve_dataset_spec
 from src.utils.io import ensure_dir, write_json, write_jsonl
 from src.utils.logging import build_logger
 from src.utils.metrics import exact_match, negative_transfer_rate, summarize_records
@@ -19,10 +21,26 @@ from src.utils.metrics import exact_match, negative_transfer_rate, summarize_rec
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run pairwise anchor-basis latent communication.")
-    parser.add_argument("--sender-model", required=True)
-    parser.add_argument("--receiver-model", required=True)
-    parser.add_argument("--dataset-path", required=True)
-    parser.add_argument("--dataset-type", choices=("privileged_qa", "gsm8k_small"), default="privileged_qa")
+    parser.add_argument("--sender-model", help="Hugging Face sender model name or local path.")
+    parser.add_argument("--receiver-model", help="Hugging Face receiver model name or local path.")
+    parser.add_argument("--dataset", help="Built-in dataset name from the local dataset registry.")
+    parser.add_argument("--dataset-path", help="Path to a custom JSONL dataset file.")
+    parser.add_argument("--download-dataset", help="Supported dataset name to download from Hugging Face and use.")
+    parser.add_argument("--download-config", help="Optional Hugging Face dataset config name.")
+    parser.add_argument("--download-split", help="Optional Hugging Face dataset split.")
+    parser.add_argument(
+        "--downloaded-dataset-dir",
+        default="artifacts/downloaded_datasets",
+        help="Directory used to store converted downloaded datasets.",
+    )
+    parser.add_argument("--dataset-type", choices=("privileged_qa", "gsm8k_small"))
+    parser.add_argument("--repo-root", default=".", help="Repository root used to resolve built-in dataset paths.")
+    parser.add_argument("--list-datasets", action="store_true", help="List built-in datasets and exit.")
+    parser.add_argument(
+        "--list-downloadable-datasets",
+        action="store_true",
+        help="List supported downloadable datasets and exit.",
+    )
     parser.add_argument("--output-dir", default="artifacts/runs/default")
     parser.add_argument("--basis-cache-dir", default="artifacts/anchors")
     parser.add_argument("--max-samples", type=int, default=None)
@@ -46,6 +64,23 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _validate_args(args: argparse.Namespace) -> None:
+    missing_required = []
+    if not args.sender_model:
+        missing_required.append("--sender-model")
+    if not args.receiver_model:
+        missing_required.append("--receiver-model")
+    source_count = sum(bool(value) for value in (args.dataset, args.dataset_path, args.download_dataset))
+    if source_count == 0:
+        missing_required.append("--dataset or --dataset-path or --download-dataset")
+    if source_count > 1:
+        raise ValueError("Use exactly one of --dataset, --dataset-path, or --download-dataset.")
+    if args.dataset_path and not args.dataset_type:
+        raise ValueError("--dataset-type is required when using --dataset-path.")
+    if missing_required:
+        raise ValueError(f"Missing required arguments: {', '.join(missing_required)}")
+
+
 def _load_dataset(dataset_type: str, dataset_path: str, max_samples: int | None) -> list[Any]:
     if dataset_type == "privileged_qa":
         return load_privileged_qa(dataset_path, max_samples=max_samples)
@@ -60,11 +95,48 @@ def _basis_cache_path(cache_dir: str, model_name: str, basis_name: str) -> Path:
 def main() -> None:
     args = parse_args()
     logger = build_logger()
+
+    if args.list_datasets:
+        for dataset_spec in list_builtin_datasets():
+            print(
+                f"{dataset_spec.name}\t{dataset_spec.dataset_type}\t"
+                f"{dataset_spec.relative_path}\t{dataset_spec.description}"
+            )
+        return
+
+    if args.list_downloadable_datasets:
+        for dataset_spec in list_downloadable_datasets():
+            print(
+                f"{dataset_spec.name}\t{dataset_spec.dataset_type}\t"
+                f"{dataset_spec.hf_dataset}\t{dataset_spec.hf_config or '-'}\t"
+                f"{dataset_spec.default_split}\t{dataset_spec.description}"
+            )
+        return
+
+    _validate_args(args)
+
     output_dir = ensure_dir(args.output_dir)
     basis_cache_dir = ensure_dir(args.basis_cache_dir)
+    repo_root = Path(args.repo_root)
 
     logger.info("Loading dataset and anchor bank.")
-    dataset = _load_dataset(args.dataset_type, args.dataset_path, args.max_samples)
+    dataset_name = args.dataset
+    dataset_type = args.dataset_type
+    dataset_path = args.dataset_path
+    if dataset_name:
+        dataset_spec = resolve_dataset_spec(dataset_name)
+        dataset_type = dataset_spec.dataset_type
+        dataset_path = str(dataset_spec.resolve_path(repo_root))
+    elif args.download_dataset:
+        dataset_name = args.download_dataset
+        dataset_type, downloaded_path = download_dataset_to_jsonl(
+            args.download_dataset,
+            output_dir=args.downloaded_dataset_dir,
+            split=args.download_split,
+            config=args.download_config,
+        )
+        dataset_path = str(downloaded_path)
+    dataset = _load_dataset(dataset_type, dataset_path, args.max_samples)
     anchor_bank = build_default_anchor_bank()
 
     logger.info("Loading sender and receiver models.")
@@ -155,6 +227,8 @@ def main() -> None:
                 "prediction": result["prediction"],
                 "gold_answer": sample.answer,
                 "score": exact_match(result["prediction"], sample.answer),
+                "dataset": dataset_name or dataset_path,
+                "dataset_type": dataset_type,
                 "aux": result.get("aux", {}),
             }
             records.append(record)
