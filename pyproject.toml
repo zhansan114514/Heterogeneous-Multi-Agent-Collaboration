@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cross-family-latent-comm"
+version = "0.1.0"
+description = "HF-only scaffold for cross-family latent communication experiments."
+readme = "跨family潜层通信验证方案.md"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "accelerate>=0.33.0",
+    "torch>=2.2.0",
+    "transformers>=4.46.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
