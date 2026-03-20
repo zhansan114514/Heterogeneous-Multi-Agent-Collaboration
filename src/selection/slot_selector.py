@@ -137,7 +137,7 @@ def select_random_slots(
 
     generator = torch.Generator(device=aggregated.device)
     generator.manual_seed(seed)
-    perm = torch.randperm(len(valid_indices), generator=generator).tolist()
+    perm = torch.randperm(len(valid_indices), generator=generator, device=aggregated.device).tolist()
     chosen = [valid_indices[idx] for idx in perm[:slot_count]]
     radius = max(span_size // 2, 0)
 

@@ -31,10 +31,17 @@ def _projected_nnls(
     l1_lambda: float = 0.01,
 ) -> Any:
     torch, _ = _require_torch()
-    coeffs = torch.zeros(basis_subset.shape[0], device=target.device, requires_grad=True)
+    work_target = target.float()
+    work_basis = basis_subset.float()
+    coeffs = torch.zeros(
+        work_basis.shape[0],
+        device=work_target.device,
+        dtype=work_target.dtype,
+        requires_grad=True,
+    )
     for _ in range(steps):
-        reconstruction = coeffs @ basis_subset
-        loss = ((reconstruction - target) ** 2).mean() + l1_lambda * coeffs.sum()
+        reconstruction = coeffs @ work_basis
+        loss = ((reconstruction - work_target) ** 2).mean() + l1_lambda * coeffs.sum()
         (grad,) = torch.autograd.grad(loss, coeffs)
         coeffs = (coeffs - lr * grad).clamp_min(0.0).detach().requires_grad_(True)
     return coeffs.detach()
@@ -54,12 +61,12 @@ def encode_anchor_packet(
     if not slots:
         raise ValueError("At least one selected slot is required to build a semantic packet.")
 
-    basis_vectors = F.normalize(sender_basis.vectors.to(slots[0].vector.device), dim=-1)
+    basis_vectors = F.normalize(sender_basis.vectors.to(slots[0].vector.device), dim=-1).float()
     packet_slots: list[SparseAnchorSlot] = []
     reconstruction_errors: list[float] = []
 
     for slot in slots:
-        target = F.normalize(slot.vector, dim=0)
+        target = F.normalize(slot.vector, dim=0).float()
         similarities = torch.matmul(basis_vectors, target)
         candidate_count = min(topk, similarities.shape[0])
         preselected = torch.topk(similarities, k=candidate_count).indices

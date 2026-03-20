@@ -1,0 +1,30 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+
+# Build metadata
+*.egg-info/
+build/
+dist/
+
+# Test and lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# IDE files
+.vscode/
+.idea/
+
+# Experiment artifacts and local caches
+HF_cache/
+artifacts/
+
+# OS files
+.DS_Store
+Thumbs.db

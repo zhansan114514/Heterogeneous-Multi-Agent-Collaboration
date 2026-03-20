@@ -347,3 +347,84 @@ python -m src.eval.run_pairwise_anchor `
 2. 再打开负对照
 3. 再换到更强的跨 family 模型对
 4. 再把 demo 数据换成 20 到 50 条你自己的 `privileged_qa` 数据
+
+
+## 证据导向实验流程
+
+如果你的目标不是比较平均分，而是寻找“两个异构模型是否真的发生潜在通信”的证据，建议按下面顺序做：
+
+1. 先跑 smoke test，确认 `basis -> packet -> soft prefix -> generation` 链路完整。
+2. 再做 receiver 最小服从性探针。当前实验里，`TinyLlama/TinyLlama-1.1B-Chat-v1.0` 不适合作为证据实验里的接收端；`HuggingFaceTB/SmolLM2-1.7B-Instruct` 更合适。
+3. 再跑 paired probe：固定 `public_context`，只改变 `private_evidence` 中要求延续的隐藏字段。
+4. 同时保留 `NoComm / TextComm / LatentComm / Oracle` 四条线。只有 `Oracle` 和 `TextComm` 先跑出可解释结果后，`LatentComm` 的结果才有解释价值。
+
+当前仓库里已经放了几组证据导向数据：
+
+- `data/latent_signal_probe.jsonl`：同一公开上下文，不同隐藏字段。
+- `data/latent_option_probe.jsonl`：把隐藏字段映射成 `A/B/C/D/E`。
+- `data/latent_option_semantic_probe.jsonl`：只在私有证据中保留字段语义，不显式泄露答案字母。
+- `data/latent_pure_channel.jsonl`：尽量把任务压缩成纯语义通道测试。
+
+## 当前推荐的证据实验命令
+
+目前最有信息量的一组实验是：
+
+```powershell
+python -m src.eval.run_pairwise_anchor `
+  --sender-model Qwen/Qwen2.5-0.5B-Instruct `
+  --receiver-model HuggingFaceTB/SmolLM2-1.7B-Instruct `
+  --dataset-path data/latent_option_probe.jsonl `
+  --dataset-type privileged_qa `
+  --output-dir artifacts/runs/evidence_option_smol_sharp `
+  --basis-cache-dir artifacts/anchors `
+  --max-samples 8 `
+  --slot-count 2 `
+  --slot-span 1 `
+  --topk-anchor 4 `
+  --l1-lambda 0.01 `
+  --prefix-scale 1.0 `
+  --probe-tau -0.25 `
+  --text-token-budget 2 `
+  --max-new-tokens 2
+```
+
+这组实验不是为了刷 `LatentComm` 分数，而是为了验证：
+
+- `Oracle` 是否能读出隐藏选择
+- `TextComm` 是否能把隐藏选择显式传给 receiver
+- `LatentComm` 是否能在相同 `public_context` 下，让 receiver 随隐藏字段切换答案
+
+## 如何观察结果
+
+不要只看 `summary.json` 的平均分。对潜在通信来说，至少要同时看下面三类信息：
+
+1. `summary.json`
+   - 如果 `Oracle` 很低，说明任务或 receiver 本身就不稳定。
+   - 如果 `TextComm` 也很低，说明“显式 sender -> receiver”都没建立，不能要求 latent 通信成立。
+   - 如果 `LatentComm` 只提高了 `accept_rate`，但没有提高预测质量，那不算通信证据。
+
+2. `records.jsonl`
+   - 检查 paired sample，例如 `optsem-1-location` 和 `optsem-1-time`。
+   - 真正的通信证据应该表现为：`NoComm` 在这对样本上输出相同或近似固定答案，而 `LatentComm` 会随着隐藏字段切换输出。
+
+3. 候选答案的 logit / logprob 变化
+   - 最稳健的证据不是单次 greedy 输出，而是“真实 latent packet 是否比 zero packet / random basis 更稳定地抬高正确候选的概率”。
+   - 如果真实 latent packet 的作用不优于随机前缀，就不能声称已经建立了有意义的潜在通信。
+
+## 当前观察
+
+截至目前，最有解释力的一组结果是 `artifacts/runs/evidence_option_smol_sharp/`：
+
+- `Oracle = 1.0`
+- `TextComm = 0.5`
+- `NoComm = 0.125`
+- `LatentComm = 0.125`
+
+这说明：
+
+- 任务本身是有效的。
+- receiver 可以被显式通信牵引。
+- 当前 latent-anchor 方案还没有把这种牵引迁移到隐式前缀通信上。
+
+更详细的实验过程见 `docs/communication_experiment_summary.md`。
+对“为什么现在还不能声称已经实现浅层通信，以及这个方向是否值得继续” 的判断见 `docs/shallow_communication_feasibility.md`。

@@ -20,7 +20,7 @@ def build_soft_prefix_batch(
 ) -> SoftPrefixBatch:
     encoded = receiver.encode_prompt(prompt)
     prompt_embeds = receiver.embed_tokens(encoded["input_ids"])
-    prefix = communication_embeddings.unsqueeze(0).to(prompt_embeds.device)
+    prefix = communication_embeddings.to(device=prompt_embeds.device, dtype=prompt_embeds.dtype).unsqueeze(0)
     inputs_embeds = receiver.torch.cat([prefix, prompt_embeds], dim=1)
 
     prefix_mask = receiver.torch.ones(

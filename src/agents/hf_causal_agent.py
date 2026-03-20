@@ -134,9 +134,10 @@ class HFCausalAgent:
         output_hidden_states: bool = False,
     ) -> Any:
         self.load()
+        embed_dtype = self.model.get_input_embeddings().weight.dtype
         with self.torch.no_grad():
             return self.model(
-                inputs_embeds=inputs_embeds.to(self.device),
+                inputs_embeds=inputs_embeds.to(self.device, dtype=embed_dtype),
                 attention_mask=attention_mask.to(self.device),
                 output_hidden_states=output_hidden_states,
                 use_cache=False,
@@ -177,10 +178,11 @@ class HFCausalAgent:
         kwargs = {"max_new_tokens": max_new_tokens, "do_sample": False}
         if generation_kwargs:
             kwargs.update(generation_kwargs)
+        embed_dtype = self.model.get_input_embeddings().weight.dtype
         with self.torch.no_grad():
             output_ids = self.model.generate(
                 input_ids=input_ids.to(self.device),
-                inputs_embeds=inputs_embeds.to(self.device),
+                inputs_embeds=inputs_embeds.to(self.device, dtype=embed_dtype),
                 attention_mask=attention_mask.to(self.device),
                 pad_token_id=self.tokenizer.pad_token_id,
                 **kwargs,
@@ -198,7 +200,7 @@ class HFCausalAgent:
         return None if lm_head is None else lm_head.weight.detach()
 
     def get_token_embedding_norm_stats(self) -> dict[str, float]:
-        weights = self.get_input_embeddings_weight()
+        weights = self.get_input_embeddings_weight().float()
         norms = weights.norm(dim=-1)
         return {
             "mean": float(norms.mean().item()),
